@@ -96,10 +96,20 @@ jobs:
           if not channels or not programmes:
               raise SystemExit("No usable EPG data was downloaded.")
 
-          ET.indent(root, space="  ")
+          
+          import gzip
+          import shutil
+          import os
+
           ET.ElementTree(root).write(
               "epg.xml", encoding="utf-8", xml_declaration=True
           )
+
+          with open("epg.xml", "rb") as source:
+              with gzip.open("epg.xml.gz", "wb", compresslevel=9) as target:
+                  shutil.copyfileobj(source, target)
+
+          os.remove("epg.xml")
 
           print("Channels:", len(channels))
           print("Programmes:", len(programmes))
@@ -109,6 +119,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add epg.xml
+          git add epg.xml.gz
           git diff --cached --quiet || git commit -m "Update English EPG"
           git push
