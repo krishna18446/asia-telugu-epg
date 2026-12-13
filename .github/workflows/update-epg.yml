@@ -1,0 +1,114 @@
+
+name: Update Asia Telugu EPG
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 */6 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and merge English EPG
+        run: |
+          python3 - <<'PY'
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          sources = [
+              ("airtel", "https://raw.githubusercontent.com/jasonramg/iptv-epg/main/epg/airtel.xml"),
+              ("dish", "https://raw.githubusercontent.com/jasonramg/iptv-epg/main/epg/dishtv.xml"),
+              ("jio", "https://raw.githubusercontent.com/jasonramg/iptv-epg/main/epg/jiotv.xml"),
+              ("sun_direct", "https://raw.githubusercontent.com/jasonramg/iptv-epg/main/epg/sundirectgo.xml"),
+              ("sun_nxt", "https://raw.githubusercontent.com/jasonramg/iptv-epg/main/epg/sunnxt.xml"),
+              ("tata", "https://raw.githubusercontent.com/jasonramg/iptv-epg/main/epg/tataplay.xml"),
+              ("yupp", "https://raw.githubusercontent.com/jasonramg/iptv-epg/main/epg/yupptv.xml"),
+              ("zee5", "https://raw.githubusercontent.com/jasonramg/iptv-epg/main/epg/zee5.xml")
+          ]
+
+          root = ET.Element("tv", {"generator-info-name": "Asia Telugu English EPG"})
+          channels = set()
+          programmes = set()
+
+          def english_or_unlabelled(element):
+              lang = element.get("lang", "").lower()
+              return not lang or lang.startswith("en")
+
+          for provider, url in sources:
+              try:
+                  print("Downloading", provider)
+                  req = urllib.request.Request(
+                      url, headers={"User-Agent": "Mozilla/5.0"}
+                  )
+                  data = urllib.request.urlopen(req, timeout=120).read()
+                  source = ET.fromstring(data)
+                  id_map = {}
+
+                  for channel in source.findall("channel"):
+                      old_id = channel.get("id")
+                      if not old_id:
+                          continue
+                      new_id = provider + "_" + old_id
+                      id_map[old_id] = new_id
+                      channel.set("id", new_id)
+
+                      for name in list(channel.findall("display-name")):
+                          if not english_or_unlabelled(name):
+                              channel.remove(name)
+
+                      if new_id not in channels:
+                          root.append(channel)
+                          channels.add(new_id)
+
+                  for programme in source.findall("programme"):
+                      old_id = programme.get("channel")
+                      if old_id not in id_map:
+                          continue
+
+                      programme.set("channel", id_map[old_id])
+
+                      for field in list(programme):
+                          if field.tag in ("title", "sub-title", "desc"):
+                              if not english_or_unlabelled(field):
+                                  programme.remove(field)
+
+                      if not programme.findall("title"):
+                          continue
+
+                      key = (
+                          programme.get("channel"),
+                          programme.get("start"),
+                          programme.get("stop")
+                      )
+                      if key not in programmes:
+                          root.append(programme)
+                          programmes.add(key)
+
+              except Exception as error:
+                  print("Could not download", provider, error)
+
+          if not channels or not programmes:
+              raise SystemExit("No usable EPG data was downloaded.")
+
+          ET.indent(root, space="  ")
+          ET.ElementTree(root).write(
+              "epg.xml", encoding="utf-8", xml_declaration=True
+          )
+
+          print("Channels:", len(channels))
+          print("Programmes:", len(programmes))
+          PY
+
+      - name: Save EPG
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add epg.xml
+          git diff --cached --quiet || git commit -m "Update English EPG"
+          git push
